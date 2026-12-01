@@ -9,6 +9,22 @@
         "imageUrl":  "https://raw.githubusercontent.com/TNT24/jellyfin-plugin-franchise-collections/main/images/logo.png",
         "versions":  [
                          {
+                             "version":  "1.2.1.12",
+                             "changelog":  "Faster syncs when overriding manual changes: duplicate collections are found without opening every collection for every franchise.",
+                             "targetAbi":  "12.0.0.0",
+                             "sourceUrl":  "https://github.com/TNT24/jellyfin-plugin-franchise-collections/releases/download/v1.2.1/franchise-collections_1.2.1.12_jellyfin-12.zip",
+                             "checksum":  "d5442fdb31274274a5ecd7c188531f43",
+                             "timestamp":  "2026-12-01T23:42:24Z"
+                         },
+                         {
+                             "version":  "1.2.1.11",
+                             "changelog":  "Faster syncs when overriding manual changes: duplicate collections are found without opening every collection for every franchise.",
+                             "targetAbi":  "10.11.0.0",
+                             "sourceUrl":  "https://github.com/TNT24/jellyfin-plugin-franchise-collections/releases/download/v1.2.1/franchise-collections_1.2.1.11_jellyfin-10.11.zip",
+                             "checksum":  "792ae5cba9c14c3558f6f466340b3cb5",
+                             "timestamp":  "2026-12-01T23:42:24Z"
+                         },
+                         {
                              "version":  "1.2.0.12",
                              "changelog":  "Discord messages show pictures: the biggest change of a sync leads with a row of its movie posters and the collection poster, with the rest of the sync listed underneath. Pictures are sent with the message, so Discord does not need to reach your server. Turn them off under Discord notifications, Include pictures.",
                              "targetAbi":  "12.0.0.0",
