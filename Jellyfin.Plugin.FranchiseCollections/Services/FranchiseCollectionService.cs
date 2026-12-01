@@ -347,11 +347,13 @@ public class FranchiseCollectionService
         HashSet<Guid>? scopeMovieIds,
         SyncReport report)
     {
+        // The cheap id/name match first: IsInScope looks up every member of a collection, and this runs per franchise.
         var duplicates = collections
-            .Where(c => c.Id != keep.Id && !c.IsLocked && IsInScope(c, scopeMovieIds))
+            .Where(c => c.Id != keep.Id && !c.IsLocked)
             .Where(c => GetFranchiseId(c) is { } id
                 ? string.Equals(id, tmdbId, StringComparison.OrdinalIgnoreCase)
                 : name is not null && string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase))
+            .Where(c => IsInScope(c, scopeMovieIds))
             .ToList();
 
         foreach (var duplicate in duplicates)
