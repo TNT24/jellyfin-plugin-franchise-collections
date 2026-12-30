@@ -119,7 +119,7 @@ public sealed class DiscordNotifier
     {
         if (response.Headers.RetryAfter?.Delta is TimeSpan header)
         {
-            return header;
+            return ClampRetryAfter(header.TotalSeconds);
         }
 
         try
@@ -127,7 +127,7 @@ public sealed class DiscordNotifier
             using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
             if (doc.RootElement.TryGetProperty("retry_after", out var seconds) && seconds.TryGetDouble(out var s))
             {
-                return TimeSpan.FromSeconds(Math.Clamp(s, 0.5, 60));
+                return ClampRetryAfter(s);
             }
         }
         catch (JsonException)
@@ -136,6 +136,12 @@ public sealed class DiscordNotifier
 
         return TimeSpan.FromSeconds(5);
     }
+
+    /// <summary>Keeps a requested wait (Retry-After header or retry_after body) within 0.5-60 seconds.</summary>
+    /// <param name="seconds">The wait asked for, in seconds.</param>
+    /// <returns>The wait to use.</returns>
+    internal static TimeSpan ClampRetryAfter(double seconds)
+        => TimeSpan.FromSeconds(double.IsNaN(seconds) ? 0.5 : Math.Clamp(seconds, 0.5, 60));
 
     private static string Truncate(string text, int length) => text.Length <= length ? text : text[..length] + "…";
 }
