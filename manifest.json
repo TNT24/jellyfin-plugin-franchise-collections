@@ -9,6 +9,22 @@
         "imageUrl":  "https://raw.githubusercontent.com/TNT24/jellyfin-plugin-franchise-collections/main/images/logo.png",
         "versions":  [
                          {
+                             "version":  "1.2.2.12",
+                             "changelog":  "Discord can no longer make a sync wait longer than a minute before a message is sent again.",
+                             "targetAbi":  "12.0.0.0",
+                             "sourceUrl":  "https://github.com/TNT24/jellyfin-plugin-franchise-collections/releases/download/v1.2.2/franchise-collections_1.2.2.12_jellyfin-12.zip",
+                             "checksum":  "3ce90837f4a1867320b8bd11bd13f33f",
+                             "timestamp":  "2026-12-30T13:48:14Z"
+                         },
+                         {
+                             "version":  "1.2.2.11",
+                             "changelog":  "Discord can no longer make a sync wait longer than a minute before a message is sent again.",
+                             "targetAbi":  "10.11.0.0",
+                             "sourceUrl":  "https://github.com/TNT24/jellyfin-plugin-franchise-collections/releases/download/v1.2.2/franchise-collections_1.2.2.11_jellyfin-10.11.zip",
+                             "checksum":  "ea9f346420d0c4afbd0dc04d37e85322",
+                             "timestamp":  "2026-12-30T13:48:14Z"
+                         },
+                         {
                              "version":  "1.2.1.12",
                              "changelog":  "Faster syncs when overriding manual changes: duplicate collections are found without opening every collection for every franchise.",
                              "targetAbi":  "12.0.0.0",
