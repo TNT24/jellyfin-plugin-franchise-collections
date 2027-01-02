@@ -4,8 +4,8 @@ $ErrorActionPreference = 'Stop'
 
 # Each Jellyfin line gets its own last version number (.12 / .11). A Jellyfin 12 server can also
 # install 10.11 builds, so equal version numbers would leave it to pick between the two builds.
-$baseVersion = '1.2.2'
-$changelog = 'Discord can no longer make a sync wait longer than a minute before a message is sent again.'
+$baseVersion = '1.3.0'
+$changelog = 'New: universe collections, such as the Marvel Cinematic Universe, Star Wars and Middle-earth. Tick the ones you want in the settings, or add your own.'
 $repo = 'TNT24/jellyfin-plugin-franchise-collections'
 $project = Join-Path $PSScriptRoot 'Jellyfin.Plugin.FranchiseCollections'
 $artifacts = Join-Path $PSScriptRoot 'artifacts'

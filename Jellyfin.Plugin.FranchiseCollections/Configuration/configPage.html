@@ -46,6 +46,19 @@
                     </div>
 
                     <div class="fc-section">
+                        <h3>Universes</h3>
+                        <label class="fc-label">Also make a collection for</label>
+                        <div id="Universes" class="paperList fc-libraries"></div>
+                        <div class="fieldDescription">Groups related franchises and standalone movies into one big collection. The movies stay in their
+                            own franchise collections too. A universe is only created when you own movies from at least two of its franchises.
+                            Unticking one leaves its collection in place until you delete it or run Sync and override.</div>
+                        <label class="fc-label" for="CustomUniverses" style="margin-top: 1.5em;">Your own universes, one per line</label>
+                        <textarea id="CustomUniverses" class="emby-input fc-textarea" rows="4" placeholder="Rocky Universe = Rocky Collection; Creed Collection"></textarea>
+                        <div class="fieldDescription">Write a name, an equals sign, then TMDb franchise names or movie titles separated by semicolons.
+                            Use <em>tag:name</em> to include every movie with that tag. Use a built-in universe's name to add movies to it.</div>
+                    </div>
+
+                    <div class="fc-section">
                         <h3>Appearance</h3>
                         <div class="selectContainer">
                             <select is="emby-select" id="CollectionSortOrder" label="Movie order inside collections">
@@ -141,7 +154,7 @@
                             </button>
                             <div class="fieldDescription">Makes your collections match TMDb exactly. Movies you added by hand are removed,
                                 a collection with the same name as a franchise is taken over, franchise collections with fewer movies
-                                than the minimum are deleted, and <strong>every other collection is deleted</strong>, including ones you made yourself. The movies are kept. To keep a collection, add
+                                than the minimum are deleted, and <strong>every other collection is deleted</strong> (except ticked universes), including ones you made yourself. The movies are kept. To keep a collection, add
                                 its name to Excluded franchises or lock it ("Lock this item" in its metadata editor) first.
                                 With libraries ticked, collections holding movies from other libraries, and those movies, are left alone.</div>
                         </div>
@@ -189,6 +202,17 @@
                 });
             }
 
+            function renderUniverses(universes, selectedKeys) {
+                var container = franchisePage().querySelector('#Universes');
+                container.innerHTML = universes.map(function (u) {
+                    return '<label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" data-key="'
+                        + u.Key + '" /><span>' + u.Name.replace(/&/g, '&amp;') + '</span></label>';
+                }).join('');
+                Array.prototype.forEach.call(container.querySelectorAll('input[data-key]'), function (input) {
+                    input.checked = selectedKeys.indexOf(input.getAttribute('data-key')) !== -1;
+                });
+            }
+
             // Saves run one after another, so a slow save can't overwrite a newer one.
             var franchiseSaveChain = Promise.resolve();
             var franchiseSaveTimer = null;
@@ -211,6 +235,10 @@
                     config.LibraryIds = Array.prototype.map.call(
                         page.querySelectorAll('#Libraries input:checked'),
                         function (input) { return input.getAttribute('data-id'); });
+                    config.Universes = Array.prototype.map.call(
+                        page.querySelectorAll('#Universes input:checked'),
+                        function (input) { return input.getAttribute('data-key'); });
+                    config.CustomUniverses = page.querySelector('#CustomUniverses').value;
                     config.UpdateOnLibraryChange = page.querySelector('#UpdateOnLibraryChange').checked;
                     config.RemoveStaleMovies = page.querySelector('#RemoveStaleMovies').checked;
                     config.ExcludedFranchises = page.querySelector('#ExcludedFranchises').value;
@@ -283,10 +311,13 @@
                 Dashboard.showLoadingMsg();
                 Promise.all([
                     ApiClient.getPluginConfiguration(FranchiseCollectionsConfig.pluginUniqueId),
-                    ApiClient.getVirtualFolders()
+                    ApiClient.getVirtualFolders(),
+                    ApiClient.getJSON(ApiClient.getUrl('FranchiseCollections/Universes'))
                 ]).then(function (results) {
                     var config = results[0];
                     renderLibraries(results[1], config.LibraryIds || []);
+                    renderUniverses(results[2], config.Universes || []);
+                    page.querySelector('#CustomUniverses').value = config.CustomUniverses || '';
                     page.querySelector('#MinimumMovies').value = config.MinimumMovies;
                     page.querySelector('#UpdateOnLibraryChange').checked = config.UpdateOnLibraryChange;
                     page.querySelector('#RemoveStaleMovies').checked = config.RemoveStaleMovies;
@@ -345,7 +376,7 @@
             });
 
             franchisePage().querySelector('#RunOverride').addEventListener('click', function () {
-                if (!window.confirm('Make your collections match TMDb exactly?\n\nEvery collection that is not a franchise collection will be DELETED, including ones you made yourself, unless its name is in Excluded franchises. Movies you added to franchise collections by hand will be removed. Your movies themselves are not deleted.')) {
+                if (!window.confirm('Make your collections match TMDb exactly?\n\nEvery collection that is not a franchise or ticked universe collection will be DELETED, including ones you made yourself, unless its name is in Excluded franchises. Movies you added to franchise collections by hand will be removed. Your movies themselves are not deleted.')) {
                     return;
                 }
                 startFranchiseTask(FranchiseCollectionsConfig.overrideTaskKey,

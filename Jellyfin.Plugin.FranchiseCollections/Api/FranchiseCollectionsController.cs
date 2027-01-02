@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.FranchiseCollections.Notifications;
+using Jellyfin.Plugin.FranchiseCollections.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -26,6 +29,13 @@ public class FranchiseCollectionsController : ControllerBase
     {
         _notifier = notifier;
     }
+
+    /// <summary>Lists the built-in universes for the settings page.</summary>
+    /// <returns>Each universe's key and name.</returns>
+    [HttpGet("Universes")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<IEnumerable<object>> GetUniverses()
+        => UniverseCatalog.BuiltIn.Select(u => (object)new { u.Key, u.Name }).ToList();
 
     /// <summary>Sends a test message to the Discord webhook in the saved settings.</summary>
     /// <param name="cancellationToken">Cancellation token.</param>

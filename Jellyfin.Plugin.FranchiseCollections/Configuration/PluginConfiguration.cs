@@ -45,6 +45,16 @@ public class PluginConfiguration : BasePluginConfiguration
     public string ExcludedFranchises { get; set; } = string.Empty;
 
     /// <summary>
+    /// Gets or sets the keys of the built-in universes (e.g. the Marvel Cinematic Universe) that get a collection.
+    /// </summary>
+    public string[] Universes { get; set; } = [];
+
+    /// <summary>
+    /// Gets or sets the user's own universes, one per line: "Name = franchise or movie; another; tag:keyword".
+    /// </summary>
+    public string CustomUniverses { get; set; } = string.Empty;
+
+    /// <summary>
     /// Gets or sets the Discord webhook URL. Empty turns Discord notifications off.
     /// </summary>
     public string DiscordWebhookUrl { get; set; } = string.Empty;

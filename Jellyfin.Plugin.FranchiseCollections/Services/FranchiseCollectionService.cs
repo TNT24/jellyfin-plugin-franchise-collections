@@ -28,6 +28,13 @@ public class FranchiseCollectionService
     // Jellyfin's own TMDb box set provider (and its built-in auto-collections) stores the franchise id under "Tmdb".
     private static readonly string TmdbKey = MetadataProvider.Tmdb.ToString();
 
+    // Marks a collection as a universe's, holding the universe's key.
+    private const string UniverseKey = "FranchiseCollectionsUniverse";
+
+    // TMDb has no entry for a universe, and Jellyfin searches TMDb by name for a collection without a "Tmdb" id, so
+    // "Star Trek" would get some other collection's id, poster and description. An id TMDb doesn't have prevents that.
+    private const string NoTmdbId = "2000000000";
+
     private readonly ILibraryManager _libraryManager;
     private readonly ICollectionManager _collectionManager;
     private readonly IProviderManager _providerManager;
@@ -39,6 +46,11 @@ public class FranchiseCollectionService
 
     // Collections whose TMDb metadata was requested in the current sync; their poster may still be downloading.
     private readonly HashSet<Guid> _metadataRequested = [];
+
+    // When each collection's missing metadata was last requested. TMDb has no overview or poster for some franchises,
+    // so without this every sync would fetch them again. Kept in memory: a server restart allows a new attempt.
+    private static readonly TimeSpan MetadataRetryInterval = TimeSpan.FromDays(7);
+    private readonly Dictionary<Guid, DateTime> _metadataLastRequested = [];
 
     /// <summary>
     /// Initializes a new instance of the <see cref="FranchiseCollectionService"/> class.
@@ -127,6 +139,11 @@ public class FranchiseCollectionService
             .OfType<BoxSet>()
             .ToList();
 
+        // Universe collections are synced separately. Taking them out here keeps the franchise sync and the
+        // override clean-up away from them; those of universes that were turned off stay in, so override deletes them.
+        var universes = UniverseCatalog.Enabled(config).Where(u => !excluded.Contains(u.Name)).ToList();
+        var universeCollections = ClaimUniverseCollections(universes, existingCollections);
+
         // Collections this plugin tagged come first, so they're the ones kept when a franchise has duplicates.
         var collectionsByTmdbId = new Dictionary<string, BoxSet>(StringComparer.OrdinalIgnoreCase);
         var collectionsByName = new Dictionary<string, BoxSet>(StringComparer.OrdinalIgnoreCase);
@@ -144,10 +161,14 @@ public class FranchiseCollectionService
             }
         }
 
-        _logger.LogInformation(
-            "Found {Count} franchises across the movie library{Mode}",
-            franchises.Count,
-            overrideManualChanges ? ", overriding manual changes" : string.Empty);
+        if (overrideManualChanges)
+        {
+            _logger.LogInformation("Found {Count} franchises across the movie library, overriding manual changes", franchises.Count);
+        }
+        else
+        {
+            _logger.LogInformation("Found {Count} franchises across the movie library", franchises.Count);
+        }
 
         int created = 0, updated = 0, deleted = 0, belowMinimumDeleted = 0;
         var report = new SyncReport();
@@ -204,7 +225,7 @@ public class FranchiseCollectionService
                     collectionsByName.TryAdd(createName, newCollection);
                     created++;
                     report.Created.Add(Change(newCollection.Id, createName, movies));
-                    await ApplyDisplaySettingsAsync(newCollection, movies, config, isNew: true, cancellationToken).ConfigureAwait(false);
+                    await ApplyDisplaySettingsAsync(newCollection, movies, config, config.GeneratedPosters, isNew: true, cancellationToken).ConfigureAwait(false);
                 }
                 else if (collection.IsLocked)
                 {
@@ -255,7 +276,7 @@ public class FranchiseCollectionService
                         updated++;
                     }
 
-                    await ApplyDisplaySettingsAsync(collection, movies, config, isNew: _metadataRequested.Contains(collection.Id), cancellationToken).ConfigureAwait(false);
+                    await ApplyDisplaySettingsAsync(collection, movies, config, config.GeneratedPosters, isNew: _metadataRequested.Contains(collection.Id), cancellationToken).ConfigureAwait(false);
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -264,6 +285,31 @@ public class FranchiseCollectionService
             }
 
             progress.Report(100d * (i + 1) / franchises.Count);
+        }
+
+        foreach (var universe in universes)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                var collection = universeCollections.GetValueOrDefault(universe.Key);
+                switch (await SyncUniverseAsync(universe, collection, allMovies, collectionsByName, minimumMovies, overrideManualChanges, scopeMovieIds, config, report, cancellationToken).ConfigureAwait(false))
+                {
+                    case UniverseResult.Created:
+                        created++;
+                        break;
+                    case UniverseResult.Updated:
+                        updated++;
+                        break;
+                    case UniverseResult.Deleted:
+                        belowMinimumDeleted++;
+                        break;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError(ex, "Failed to sync universe collection {Name}", universe.Name);
+            }
         }
 
         var handMadeDeleted = 0;
@@ -282,6 +328,163 @@ public class FranchiseCollectionService
             handMadeDeleted);
 
         await _notifier.SyncFinishedAsync(report, cancellationToken).ConfigureAwait(false);
+    }
+
+    private enum UniverseResult
+    {
+        Unchanged,
+        Created,
+        Updated,
+        Deleted
+    }
+
+    /// <summary>
+    /// Finds each universe's collection (by its marker, else a hand-made one with its name) and takes it out of
+    /// <paramref name="collections"/>.
+    /// </summary>
+    private static Dictionary<string, BoxSet> ClaimUniverseCollections(List<Universe> universes, List<BoxSet> collections)
+    {
+        var claimed = new Dictionary<string, BoxSet>(StringComparer.OrdinalIgnoreCase);
+        foreach (var universe in universes)
+        {
+            // A collection with a TmdbCollection id is a franchise's, whatever its name.
+            var collection = collections.Find(c => string.Equals(c.GetProviderId(UniverseKey), universe.Key, StringComparison.OrdinalIgnoreCase))
+                ?? collections.Find(c => string.Equals(c.Name, universe.Name, StringComparison.OrdinalIgnoreCase)
+                    && string.IsNullOrWhiteSpace(c.GetProviderId(TmdbCollectionKey)));
+            if (collection is not null)
+            {
+                claimed[universe.Key] = collection;
+                collections.Remove(collection);
+            }
+        }
+
+        return claimed;
+    }
+
+    /// <summary>
+    /// Creates or updates one universe's collection. Movies are only removed when overriding, since a universe has no
+    /// TMDb data that could say a movie moved elsewhere.
+    /// </summary>
+    private async Task<UniverseResult> SyncUniverseAsync(
+        Universe universe,
+        BoxSet? collection,
+        List<Movie> allMovies,
+        Dictionary<string, BoxSet> collectionsByName,
+        int minimumMovies,
+        bool overrideManualChanges,
+        HashSet<Guid>? scopeMovieIds,
+        PluginConfiguration config,
+        SyncReport report,
+        CancellationToken cancellationToken)
+    {
+        var movies = allMovies.Where(universe.Contains).ToList();
+        var worthwhile = movies.Count >= minimumMovies && Universe.SpansFranchises(movies);
+
+        if (collection is null)
+        {
+            if (!worthwhile)
+            {
+                return UniverseResult.Unchanged;
+            }
+
+            // Collections are stored in folders named after them, so a second one with this name would share its folder.
+            if (collectionsByName.ContainsKey(universe.Name))
+            {
+                _logger.LogWarning("Not creating universe collection {Name}: another collection already has that name", universe.Name);
+                return UniverseResult.Unchanged;
+            }
+
+            _logger.LogInformation("Creating universe collection {Name} with {Count} movies", universe.Name, movies.Count);
+            collection = await _collectionManager.CreateCollectionAsync(new CollectionCreationOptions
+            {
+                Name = universe.Name,
+                ProviderIds = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    [UniverseKey] = universe.Key,
+                    [TmdbKey] = NoTmdbId
+                },
+                ItemIdList = movies.Select(m => m.Id.ToString("N", CultureInfo.InvariantCulture)).ToArray()
+            }).ConfigureAwait(false);
+            report.Created.Add(Change(collection.Id, universe.Name, movies));
+            await FinishUniverseAsync(collection, universe, movies, config, cancellationToken).ConfigureAwait(false);
+            return UniverseResult.Created;
+        }
+
+        if (collection.IsLocked)
+        {
+            _logger.LogInformation("Collection {Name} is locked, leaving it as it is", collection.Name);
+            return UniverseResult.Unchanged;
+        }
+
+        // No movies at all usually means missing metadata, so that alone never deletes or empties the collection.
+        if (movies.Count == 0)
+        {
+            return UniverseResult.Unchanged;
+        }
+
+        if (overrideManualChanges && !worthwhile && IsInScope(collection, scopeMovieIds))
+        {
+            _logger.LogInformation("Deleting universe collection {Name}: too few movies, or all from one franchise", collection.Name);
+            _libraryManager.DeleteItem(collection, new DeleteOptions { DeleteFileLocation = true });
+            report.Deleted.Add(collection.Name ?? universe.Name);
+            return UniverseResult.Deleted;
+        }
+
+        var memberIds = collection.GetLinkedChildrenInfos()
+            .Select(info => info.Item2)
+            .Where(item => item is not null)
+            .Select(item => item.Id)
+            .ToHashSet();
+        var movieIds = movies.Select(m => m.Id).ToHashSet();
+        var toAdd = movies.Where(m => !memberIds.Contains(m.Id)).ToList();
+        var toRemove = overrideManualChanges
+            ? memberIds.Where(id => !movieIds.Contains(id) && (scopeMovieIds is null || scopeMovieIds.Contains(id))).ToList()
+            : [];
+
+        if (toAdd.Count > 0)
+        {
+            _logger.LogInformation("Adding {Count} movies to universe collection {Name}", toAdd.Count, collection.Name);
+            await _collectionManager.AddToCollectionAsync(collection.Id, toAdd.Select(m => m.Id)).ConfigureAwait(false);
+            report.Added.Add(Change(collection.Id, collection.Name ?? universe.Name, toAdd));
+        }
+
+        if (toRemove.Count > 0)
+        {
+            _logger.LogInformation("Removing {Count} movies from universe collection {Name}", toRemove.Count, collection.Name);
+            await _collectionManager.RemoveFromCollectionAsync(collection.Id, toRemove).ConfigureAwait(false);
+        }
+
+        await FinishUniverseAsync(collection, universe, movies, config, cancellationToken).ConfigureAwait(false);
+        return toAdd.Count > 0 || toRemove.Count > 0 ? UniverseResult.Updated : UniverseResult.Unchanged;
+    }
+
+    /// <summary>Marks a universe's collection as such and gives it a description, order and poster.</summary>
+    private async Task FinishUniverseAsync(
+        BoxSet collection,
+        Universe universe,
+        IReadOnlyList<Movie> movies,
+        PluginConfiguration config,
+        CancellationToken cancellationToken)
+    {
+        collection = Current(collection);
+        var addOverview = string.IsNullOrWhiteSpace(collection.Overview) && universe.Overview.Length > 0;
+        if (addOverview
+            || !string.Equals(collection.GetProviderId(UniverseKey), universe.Key, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(collection.GetProviderId(TmdbKey), NoTmdbId, StringComparison.Ordinal))
+        {
+            collection.SetProviderId(UniverseKey, universe.Key);
+            collection.SetProviderId(TmdbKey, NoTmdbId);
+            if (addOverview)
+            {
+                collection.Overview = universe.Overview;
+            }
+
+            await collection.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
+        }
+
+        // TMDb has no poster for a universe, so a missing one is made here even when generated posters are off.
+        var posters = string.Equals(config.GeneratedPosters, "Always", StringComparison.OrdinalIgnoreCase) ? "Always" : "Missing";
+        await ApplyDisplaySettingsAsync(collection, movies, config, posters, isNew: false, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -378,6 +581,7 @@ public class FranchiseCollectionService
     /// <summary>
     /// Applies the sort order and generated poster settings to a franchise collection.
     /// </summary>
+    /// <param name="generatedPosters">When to make a poster: "Off", "Missing" or "Always".</param>
     /// <param name="isNew">
     /// Whether the collection's TMDb poster may still be downloading (created, or metadata requested, in this sync).
     /// </param>
@@ -385,9 +589,12 @@ public class FranchiseCollectionService
         BoxSet collection,
         IReadOnlyList<Movie> movies,
         PluginConfiguration config,
+        string generatedPosters,
         bool isNew,
         CancellationToken cancellationToken)
     {
+        collection = Current(collection);
+
         // A locked collection is meant to stay exactly as it is.
         if (collection.IsLocked)
         {
@@ -406,7 +613,7 @@ public class FranchiseCollectionService
 
         try
         {
-            await _posterGenerator.UpdatePosterAsync(collection, movies, config.GeneratedPosters, isNew, cancellationToken).ConfigureAwait(false);
+            await _posterGenerator.UpdatePosterAsync(collection, movies, generatedPosters, isNew, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -414,8 +621,20 @@ public class FranchiseCollectionService
         }
     }
 
+    /// <summary>
+    /// The server's own copy of the collection. Adding and removing members changes that copy, which can be a different
+    /// object from the one a query or creation returned; saving the older one would undo the member changes.
+    /// </summary>
+    private BoxSet Current(BoxSet collection) => _libraryManager.GetItemById(collection.Id) as BoxSet ?? collection;
+
     private static string? GetFranchiseId(BoxSet collection)
     {
+        // A universe's "Tmdb" id is only a placeholder.
+        if (!string.IsNullOrWhiteSpace(collection.GetProviderId(UniverseKey)))
+        {
+            return null;
+        }
+
         foreach (var key in new[] { TmdbCollectionKey, TmdbKey })
         {
             var id = collection.GetProviderId(key);
@@ -497,6 +716,8 @@ public class FranchiseCollectionService
             await _collectionManager.RemoveFromCollectionAsync(collection.Id, toRemove).ConfigureAwait(false);
         }
 
+        collection = Current(collection);
+
         // Tag a name-matched (or taken-over) collection with the TMDb id so future syncs match it directly, and give
         // Jellyfin's metadata lookup the same id so it doesn't find a different franchise by name.
         var metadataId = collection.GetProviderId(TmdbKey);
@@ -530,13 +751,15 @@ public class FranchiseCollectionService
                 RefreshPriority.High);
         }
         else if (string.IsNullOrWhiteSpace(metadataId)
-            || string.IsNullOrWhiteSpace(collection.Overview)
-            || !collection.HasImage(ImageType.Primary))
+            || ((string.IsNullOrWhiteSpace(collection.Overview) || !collection.HasImage(ImageType.Primary))
+                && (!_metadataLastRequested.TryGetValue(collection.Id, out var lastRequested)
+                    || DateTime.UtcNow - lastRequested >= MetadataRetryInterval)))
         {
             // A taken-over collection (hand-made, or tagged before it had a "Tmdb" id) never had TMDb metadata
             // fetched, so it has no overview or poster. Fill in only what's missing, keeping anything already set.
             _logger.LogInformation("Collection {Name} is missing TMDb metadata, fetching it", collection.Name);
             _metadataRequested.Add(collection.Id);
+            _metadataLastRequested[collection.Id] = DateTime.UtcNow;
             _providerManager.QueueRefresh(
                 collection.Id,
                 new MetadataRefreshOptions(new DirectoryService(_fileSystem))
