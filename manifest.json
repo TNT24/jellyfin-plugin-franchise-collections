@@ -9,6 +9,22 @@
         "imageUrl":  "https://raw.githubusercontent.com/TNT24/jellyfin-plugin-franchise-collections/main/images/logo.png",
         "versions":  [
                          {
+                             "version":  "1.3.0.12",
+                             "changelog":  "New: universe collections, such as the Marvel Cinematic Universe, Star Wars and Middle-earth. Tick the ones you want in the settings, or add your own.",
+                             "targetAbi":  "12.0.0.0",
+                             "sourceUrl":  "https://github.com/TNT24/jellyfin-plugin-franchise-collections/releases/download/v1.3.0/franchise-collections_1.3.0.12_jellyfin-12.zip",
+                             "checksum":  "aacb1f6f3d7d47f603418295f0ad8e23",
+                             "timestamp":  "2027-01-02T00:14:24Z"
+                         },
+                         {
+                             "version":  "1.3.0.11",
+                             "changelog":  "New: universe collections, such as the Marvel Cinematic Universe, Star Wars and Middle-earth. Tick the ones you want in the settings, or add your own.",
+                             "targetAbi":  "10.11.0.0",
+                             "sourceUrl":  "https://github.com/TNT24/jellyfin-plugin-franchise-collections/releases/download/v1.3.0/franchise-collections_1.3.0.11_jellyfin-10.11.zip",
+                             "checksum":  "570dd4a51de016a89cd9fcc2b0a8b8dc",
+                             "timestamp":  "2027-01-02T00:14:24Z"
+                         },
+                         {
                              "version":  "1.2.2.12",
                              "changelog":  "Discord can no longer make a sync wait longer than a minute before a message is sent again.",
                              "targetAbi":  "12.0.0.0",
